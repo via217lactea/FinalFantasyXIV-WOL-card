@@ -1760,7 +1760,9 @@ function seedOf(str) { let s = 0x1f2e; for (const ch of str) s = (Math.imul(s, 3
 function rr(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 function hline(ctx, x1, x2, y, color, lw) { ctx.strokeStyle = color; ctx.lineWidth = lw || .8; ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke(); }
 function fitSize(ctx, text, fontFn, maxW, start, min) { let s = start; ctx.font = fontFn(s); while (s > min && ctx.measureText(text).width > maxW) { s -= .5; ctx.font = fontFn(s); } return s; }
-function ellipsize(ctx, text, maxW) { if (ctx.measureText(text).width <= maxW) return text; let t = text; while (t.length && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1); return t + '…'; }
+// maxW often comes from the same text's own measured width plus and minus padding, which can land a hair
+// below it in floating point; the 0.5 slack keeps text that fits from being cut to "…"
+function ellipsize(ctx, text, maxW) { maxW += .5; if (ctx.measureText(text).width <= maxW) return text; let t = text; while (t.length && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1); return t + '…'; }
 function wrap(ctx, text, maxW) {
   const out = [];
   for (const para of String(text).split('\n')) {
@@ -1821,6 +1823,8 @@ function statusPills() {
   if (S.status === 'mentor') { const m = []; if (S.mentor.includes('combat')) m.push('전투 멘토'); if (S.mentor.includes('dohl')) m.push('채집·제작 멘토'); return m.length ? m : ['멘토']; }
   return [];
 }
+// set when a block has to shorten text to fit its width; growing the layout must not cause that
+let TEXT_CUT = false;
 function pills(ctx, items, x, y, w, d, P, draw, filled) {
   if (!items.length) return 0;
   const fs = 11.5 * d, ph = 20 * d, px = 8 * d, gap = 5 * d;
@@ -1828,13 +1832,14 @@ function pills(ctx, items, x, y, w, d, P, draw, filled) {
   let cx = x, cy = y;
   items.forEach(it => {
     it = C(it);
-    const tw = Math.min(ctx.measureText(it).width + px * 2, w);
+    const iw = ctx.measureText(it).width, tw = Math.min(iw + px * 2, w);
+    if (iw + px * 2 > w + .5) TEXT_CUT = true;
     if (cx > x && cx + tw > x + w) { cx = x; cy += ph + gap; }
     if (draw) {
       rr(ctx, cx, cy, tw, ph, ph / 2);
       if (filled) { ctx.fillStyle = P.ink; ctx.fill(); ctx.fillStyle = P.paper; }
       else { ctx.strokeStyle = P.rule; ctx.lineWidth = .9; ctx.stroke(); ctx.fillStyle = P.ink; }
-      ctx.fillText(ellipsize(ctx, it, tw - px * 2), cx + px, cy + ph / 2 + .5);
+      ctx.fillText(iw + px * 2 <= w ? it : ellipsize(ctx, it, w - px * 2), cx + px, cy + ph / 2 + .5);
     }
     cx += tw + gap;
   });
@@ -2152,6 +2157,7 @@ const BLOCKS = {
       const mr = 3.6 * d, mw = (ULT_MARKS[S.ultMark] || ULT_MARKS.sparkle).w * mr / 8;
       const need = Math.max(...ULTS.map(u => ctx.measureText(C(u[1])).width)) + mw + 1 + 13 * d;
       const cols = need * 2 <= w ? 2 : 1, cw = w / cols, rh = 16 * d;
+      if (need > w + .5) TEXT_CUT = true;
       ULTS.forEach(([id, short], i) => {
         const cx = x + (i % cols) * cw, ry = cy + Math.floor(i / cols) * rh;
         if (!draw) return;
@@ -2383,7 +2389,12 @@ const LAYOUTS = {
 const fitCache = new Map();
 let fontEpoch = 0;
 function fitLayout(ctx, W, H, P, keys, layout) {
-  const ok = d => LAYOUTS[layout](ctx, backFrame(ctx, W, H, P, d, false), keys, d, P, false);
+  // fits, and when grown past the original size, no text had to be shortened
+  const ok = d => {
+    TEXT_CUT = false;
+    const r = LAYOUTS[layout](ctx, backFrame(ctx, W, H, P, d, false), keys, d, P, false);
+    return r === null ? null : r && (d <= 1 || !TEXT_CUT);
+  };
   const lo0 = ok(BACK_DMIN);
   if (lo0 === null) return null;
   if (!lo0) return {layout, d:BACK_DMIN, fits:false};

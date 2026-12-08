@@ -2261,30 +2261,48 @@ const BLOCKS = {
         let ty = cy + 6;
         if (q.label.trim()) {
           ctx.font = F.sans(500, 11.5 * d);
-          const ls = wrap(ctx, q.label.trim(), tw).slice(0, 3);
+          const all = wrap(ctx, q.label.trim(), tw), ls = all.slice(0, 3);
+          if (all.length > 3) { TEXT_CUT = true; ls[2] = ellipsize(ctx, ls[2] + all[3], tw); }
           if (draw) ls.forEach((l, i) => { ctx.fillStyle = P.ink; ctx.fillText(l, tx, ty + i * 16 * d); });
           ty += ls.length * 16 * d + 4 * d;
         }
         ctx.font = F.sans(400, 9 * d);
-        const us = wrap(ctx, q.url.trim().replace(/^https?:\/\//i, ''), tw).slice(0, 4);
+        const ua = wrap(ctx, q.url.trim().replace(/^https?:\/\//i, ''), tw), us = ua.slice(0, 4);
+        if (ua.length > 4) { TEXT_CUT = true; us[3] = ellipsize(ctx, us[3] + ua[4], tw); }
         if (draw) us.forEach((l, i) => { ctx.fillStyle = P.faint; ctx.fillText(l, tx, ty + i * 12.5 * d); });
       }
       return cy + size - y;
     }
     // Several codes: a grid with the caption under each one. QR size never drops below 100 (≈9 mm) so it still scans.
+    // Caption and link wrap to two lines each under the code instead of being cut short.
     const gap = 10 * d, cols = w >= 200 + gap ? 2 : 1, size = Math.min(140 * Math.max(1, d), (w - gap * (cols - 1)) / cols);
-    const capH = 4 * d + 15 * d + 12 * d, cellH = size + capH;
-    items.forEach(({q, m}, i) => {
-      if (!draw) return;
-      const cx = x + (i % cols) * (size + gap), ry = cy + Math.floor(i / cols) * (cellH + gap);
-      drawQR(ctx, m, cx, ry, size, '#111', bg);
-      let ty = ry + size + 4 * d;
-      if (q.label.trim()) { ctx.font = F.sans(500, 10.5 * d); ctx.fillStyle = P.ink; ctx.fillText(ellipsize(ctx, q.label.trim(), size), cx, ty); }
-      ty += 15 * d;
-      ctx.font = F.sans(400, 8.5 * d); ctx.fillStyle = P.faint; ctx.fillText(ellipsize(ctx, q.url.trim().replace(/^https?:\/\//i, ''), size), cx, ty);
-    });
+    const lab = 15 * d, url = 12 * d;
+    const lines = (text, font, n) => {
+      ctx.font = font; const ls = wrap(ctx, text, size);
+      if (ls.length <= n) return ls;
+      TEXT_CUT = true; const keep = ls.slice(0, n); keep[n - 1] = ellipsize(ctx, keep[n - 1] + ls[n], size); return keep;
+    };
+    const caps = items.map(({q}) => ({
+      l: q.label.trim() ? lines(q.label.trim(), F.sans(500, 10.5 * d), 2) : [],
+      u: lines(q.url.trim().replace(/^https?:\/\//i, ''), F.sans(400, 8.5 * d), 2),
+    }));
     const rows = Math.ceil(items.length / cols);
-    return cy + rows * cellH + (rows - 1) * gap - y;
+    let ry = cy;
+    for (let r = 0; r < rows; r++) {
+      const row = caps.slice(r * cols, r * cols + cols);
+      const capH = 4 * d + Math.max(...row.map(c => c.l.length * lab + c.u.length * url));
+      if (draw) row.forEach((c, j) => {
+        const i = r * cols + j, cx = x + j * (size + gap), {m} = items[i];
+        drawQR(ctx, m, cx, ry, size, '#111', bg);
+        let ty = ry + size + 4 * d;
+        ctx.font = F.sans(500, 10.5 * d); ctx.fillStyle = P.ink;
+        c.l.forEach(l => { ctx.fillText(l, cx, ty); ty += lab; });
+        ctx.font = F.sans(400, 8.5 * d); ctx.fillStyle = P.faint;
+        c.u.forEach(l => { ctx.fillText(l, cx, ty); ty += url; });
+      });
+      ry += size + capH + (r < rows - 1 ? gap : 0);
+    }
+    return ry - y;
   },
 };
 const BLOCK_ORDER = ['msq','levels','matrix','raid','time','styles','tags','seeking','social','intro','qr'];
